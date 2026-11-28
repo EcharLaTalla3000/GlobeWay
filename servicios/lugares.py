@@ -15,6 +15,7 @@ de la pestaña "Destinos".
 from __future__ import annotations
 
 import io
+import json
 import threading
 import time
 import statistics
@@ -122,15 +123,22 @@ _candado = threading.Lock()
 _precarga: dict = {"hilo": None}
 
 
-def precargar(espera_seg: int = 15) -> None:
+_destinos_para_indice: list[dict] = []
+
+
+def precargar(espera_seg: int = 15, destinos: list[dict] | None = None) -> None:
     """Descarga la lista en segundo plano (unos segundos después de abrir la app),
     para que la primera búsqueda sea inmediata. No hace nada si ya está cargada."""
-    if _lista is not None or _precarga["hilo"] is not None:
+    global _destinos_para_indice
+    if destinos:
+        _destinos_para_indice = destinos
+    if _precarga["hilo"] is not None:
         return
 
     def tarea():
         time.sleep(espera_seg)   # deja pasar primero la carga inicial de la página
         cargar()
+        generar_indice_web(_destinos_para_indice)
 
     _precarga["hilo"] = threading.Thread(target=tarea, daemon=True)
     _precarga["hilo"].start()
@@ -162,6 +170,78 @@ def _cargar() -> pd.DataFrame | None:
         error_carga = f"{e.__class__.__name__}: {str(e)[:120]}"
         _lista, _paises = None, None
     return _lista
+
+
+# --------------------------------------------------------------------------
+# Índice para el buscador del globo
+# --------------------------------------------------------------------------
+# El globo (en el navegador) busca entre TODAS las ciudades y pueblos del mundo sin
+# preguntarle a Python en cada letra: se escriben archivos chicos, uno por letra inicial,
+# en la carpeta del globo (componentes/globo_web/mundo/), y el navegador baja solo el de
+# la letra que se está escribiendo.
+CARPETA_WEB = Path(__file__).resolve().parent.parent / "componentes" / "globo_web" / "mundo"
+VERSION_INDICE = "1"
+
+
+def _letra(clave: str) -> str:
+    c = clave[:1]
+    return c if "a" <= c <= "z" else "0"
+
+
+def generar_indice_web(destinos: list[dict] | None = None) -> bool:
+    """Escribe mundo/<letra>.txt y mundo/paises.json. Devuelve True si quedó listo."""
+    df = cargar()
+    if df is None:
+        return False
+    listo = CARPETA_WEB / "listo.json"
+    if listo.exists():
+        try:
+            if json.loads(listo.read_text()).get("v") == VERSION_INDICE:
+                return True
+        except Exception:
+            pass
+    try:
+        CARPETA_WEB.mkdir(parents=True, exist_ok=True)
+        grupos: dict[str, list[str]] = {}
+        for f in df.itertuples(index=False):
+            nombre = str(f.nombre).replace("\t", " ").replace("\n", " ")
+            claves = [k for k in str(f.clave).strip("|").split("|") if k]
+            principal = normalizar(nombre)
+            # Nombres alternativos solo para lugares grandes (ahí vienen "Londres", "Nueva York"...)
+            if f.poblacion < 50000:
+                claves = [principal] if principal else claves[:1]
+            else:
+                claves = [principal] + [k for k in claves if k != principal][:8]
+            claves = [k for k in dict.fromkeys(claves) if k]
+            if not claves:
+                continue
+            linea = f"{f.id}\t{nombre}\t{f.iso3}\t{round(float(f.lat), 4)}\t{round(float(f.lon), 4)}\t{int(f.poblacion)}\t{'|'.join(claves)}"
+            for letra in {_letra(k) for k in claves}:
+                grupos.setdefault(letra, []).append(linea)
+        for letra, lineas in grupos.items():
+            tmp = CARPETA_WEB / f"{letra}.txt.tmp"
+            tmp.write_text("\n".join(lineas), encoding="utf-8")
+            tmp.replace(CARPETA_WEB / f"{letra}.txt")
+        # Nombre en español de cada país (para mostrarlo bajo cada lugar)
+        nombres = {v["iso3"]: v["nombre"] for v in (_paises or {}).values()}
+        nombres.update(NOMBRES_ES)
+        for d in destinos or []:
+            nombres[d["iso3"]] = d["pais"]
+        (CARPETA_WEB / "paises.json").write_text(json.dumps(nombres, ensure_ascii=False), encoding="utf-8")
+        listo.write_text(json.dumps({"v": VERSION_INDICE, "n": len(df)}))
+        return True
+    except Exception:
+        return False
+
+
+def fila_por_id(gn_id: str):
+    """Fila de GeoNames a partir del id que usa el globo ('gn123' o '123')."""
+    df = cargar()
+    if df is None:
+        return None
+    i = str(gn_id)[2:] if str(gn_id).startswith("gn") else str(gn_id)
+    hallado = df[df["id"] == i]
+    return None if hallado.empty else next(hallado.itertuples(index=False))
 
 
 def cantidad() -> int:
