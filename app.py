@@ -800,10 +800,13 @@ _JS_TEMA = """
     };
     const suave = !(w.matchMedia && w.matchMedia('(prefers-reduced-motion: reduce)').matches);
     try {
-      /* En el celular no se usa el círculo que se expande: con el globo a pantalla completa
-         la foto de la pantalla que toma el navegador se trababa y dejaba colores mezclados. */
-      if (suave && boton && !enCelular() && d.startViewTransition) {
-        const r = boton.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+      /* Círculo que se expande desde el ícono (también en el celular). Si el botón está dentro
+         del globo (otro marco), se suma la posición del marco para que el círculo salga del ícono. */
+      if (suave && boton && d.startViewTransition) {
+        const r = boton.getBoundingClientRect();
+        let ox = 0, oy = 0;
+        try { const fe = boton.ownerDocument.defaultView.frameElement; if (fe) { const rf = fe.getBoundingClientRect(); ox = rf.left; oy = rf.top; } } catch (e) {}
+        const x = ox + r.left + r.width / 2, y = oy + r.top + r.height / 2;
         const radio = Math.hypot(Math.max(x, w.innerWidth - x), Math.max(y, w.innerHeight - y));
         const t = d.startViewTransition(aplicar);
         t.ready.then(() => raiz.animate(
@@ -811,7 +814,7 @@ _JS_TEMA = """
           { duration: 650, easing: 'cubic-bezier(.4,0,.2,1)', pseudoElement: '::view-transition-new(root)' }
         )).catch(() => {});
         /* Nunca se queda esperando para siempre */
-        await Promise.race([t.finished.catch(() => {}), esperar(2500)]);
+        await Promise.race([t.finished.catch(() => {}), esperar(enCelular() ? 1600 : 2500)]);
       } else {
         raiz.classList.add('gw-transicion');
         await aplicar();
