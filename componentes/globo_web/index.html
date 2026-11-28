@@ -1243,8 +1243,10 @@ function prepararMundo() {
     .catch(() => false)
     .then(ok => { if (!ok) setTimeout(() => { mundoListo = null; }, 20000); return ok; }));   // reintenta más tarde
 }
+// Archivo según las dos primeras letras ('sa' para "santiago"), como los escribe Python
+const prefijoMundo = q => [...(q + '_').slice(0, 2)].map(c => /[a-z_]/.test(c) ? c : '0').join('');
 function letraMundo(q) {
-  const l = /[a-z]/.test(q[0]) ? q[0] : '0';
+  const l = prefijoMundo(q);
   if (letrasMundo[l]) return letrasMundo[l];
   return (letrasMundo[l] = fetch('mundo/' + l + '.txt').then(r => r.ok ? r.text() : '').then(t => t ? t.split('\n').map(linea => {
     const c = linea.split('\t');
@@ -1252,7 +1254,7 @@ function letraMundo(q) {
   }) : []).catch(() => { delete letrasMundo[l]; return []; }));
 }
 function buscarMundo(q) {
-  const lista = letrasMundo[/[a-z]/.test(q[0]) ? q[0] : '0'];
+  const lista = letrasMundo[prefijoMundo(q)];
   if (!lista || !lista.datos) return [];
   const hallados = [];
   for (const m of lista.datos) {
@@ -1269,7 +1271,7 @@ function buscarMundo(q) {
 function pedirMundo(q) {
   prepararMundo().then(ok => {
     if (!ok) return;
-    const l = /[a-z]/.test(q[0]) ? q[0] : '0';
+    const l = prefijoMundo(q);
     letraMundo(q).then(datos => {
       letrasMundo[l].datos = datos;
       if (normalizar(buscarTxt.value.trim()) === q) mostrarSugerencias();
@@ -1287,7 +1289,7 @@ function mostrarSugerencias() {
   const fuertes = delGlobo.filter(d => puntaje({ c: normalizar(d.ciudad), p: normalizar(d.pais) }, q) <= 1);
   let mundo = [];
   if (q.length >= 2) {
-    const l = /[a-z]/.test(q[0]) ? q[0] : '0';
+    const l = prefijoMundo(q);
     if (letrasMundo[l] && letrasMundo[l].datos) mundo = buscarMundo(q);
     else pedirMundo(q);
   }
@@ -1307,7 +1309,9 @@ function mostrarSugerencias() {
     : `<div class="sug${i === sugActiva ? ' activa' : ''}" role="option" data-i="${i}">
       <span class="pt" style="background:${colorPunto(d)}"></span>
       <div class="txt"><div class="ciu">${resaltar(d.ciudad, q)}</div><div class="pai">${resaltar(d.pais, q)}</div></div>
-      <span class="pre" style="color:${colorPunto(d)}">${d.total_fmt}</span></div>`).join('');
+      <span class="pre" style="color:${colorPunto(d)}">${d.total_fmt}</span></div>`).join('')
+    + (q.length >= 2 && mundoListo && !(letrasMundo[prefijoMundo(q)] && letrasMundo[prefijoMundo(q)].datos)
+       ? '<div class="sinres">Buscando también en todo el mundo…</div>' : '');
 }
 function elegirSugerencia(i) {
   const d = sugLista[i];
