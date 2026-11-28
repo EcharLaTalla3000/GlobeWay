@@ -180,16 +180,17 @@ def _cargar() -> pd.DataFrame | None:
 # en la carpeta del globo (componentes/globo_web/mundo/), y el navegador baja solo el de
 # la letra que se está escribiendo.
 CARPETA_WEB = Path(__file__).resolve().parent.parent / "componentes" / "globo_web" / "mundo"
-VERSION_INDICE = "1"
+VERSION_INDICE = "2"
 
 
 def _letra(clave: str) -> str:
-    c = clave[:1]
-    return c if "a" <= c <= "z" else "0"
+    """Las dos primeras letras de la clave ('santiago' → 'sa'): archivos chicos que bajan rápido."""
+    par = (clave + "_")[:2]
+    return "".join(c if ("a" <= c <= "z" or c == "_") else "0" for c in par)
 
 
 def generar_indice_web(destinos: list[dict] | None = None) -> bool:
-    """Escribe mundo/<letra>.txt y mundo/paises.json. Devuelve True si quedó listo."""
+    """Escribe mundo/<dos letras>.txt y mundo/paises.json. Devuelve True si quedó listo."""
     df = cargar()
     if df is None:
         return False
