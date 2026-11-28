@@ -558,18 +558,35 @@ try { verTodos = sessionStorage.getItem('gt_ver_todos') === '1'; } catch (e) {}
 // Palitos extra: al elegir un país, Python manda sus ciudades y pueblos (GeoNames) con costos
 // estimados con el promedio del país. Solo se muestran en el país seleccionado.
 let extraPais = null, textoExtra = null;
+// Lugar del mundo elegido en el buscador: se marca con un palito más alto y un anillo.
+// Su precio lo calcula Python (llega uno o dos segundos después).
+let buscado = null, textoBuscado = '';
 function destinosVisibles() {
   const base = verTodos ? destinos : (paisSel && porPais[paisSel] ? porPais[paisSel] : []);
-  return extraPais && paisSel === extraPais.iso3 ? base.concat(extraPais.puntos) : base;
+  let vis = extraPais && paisSel === extraPais.iso3 ? base.concat(extraPais.puntos) : base;
+  if (buscado) vis = vis.filter(d => d.id !== buscado.id).concat([buscado]);
+  return vis;
 }
 window.aplicarExtra = ex => {
   const nuevo = ex && ex.iso3 && Array.isArray(ex.puntos) && ex.puntos.length ? ex : null;
   const txt = nuevo ? nuevo.iso3 + ':' + nuevo.puntos.length + ':' + (nuevo.firma || '') : '';
-  if (txt === textoExtra) return;
+  const b = ex && ex.buscado;
+  const txtB = b ? b.id + ':' + (b.firma || '') : '';
+  if (txt === textoExtra && txtB === textoBuscado) return;
   textoExtra = txt;
   extraPais = nuevo ? { iso3: nuevo.iso3, puntos: nuevo.puntos.map(p => Object.assign({ extra: true, iso3: nuevo.iso3 }, p)) } : null;
+  if (txtB !== textoBuscado) {
+    textoBuscado = txtB;
+    if (b && buscado && b.id === buscado.id) {
+      Object.assign(buscado, b);                                  // llegó el precio
+      if (fichaDe === buscado.id) mostrarExtra(buscado, false);
+    } else if (!b && buscado && buscado.total_fmt) {
+      buscado = null;                                             // Python lo quitó
+    }
+  }
   actualizarPuntos();
 };
+let fichaDe = null;   // id del lugar que muestra la ficha
 const conAnillo = d => !d.extra && DATOS.modo === 'presupuesto' && ['economico', 'intermedio', 'costoso'].includes(d.estado);
 // Color del palito según lo barato o caro que es el viaje frente a tu presupuesto
 const ESCALA_PRECIO = [[0.45, [34, 197, 94]], [0.8, [163, 230, 53]], [1.0, [245, 165, 36]], [1.2, [249, 115, 22]], [1.6, [239, 68, 68]]];
@@ -584,7 +601,8 @@ function colorPrecio(rel) {
   }
   return `rgb(${e[e.length - 1][1]})`;
 }
-const colorPunto = d => DATOS.modo === 'presupuesto' && d.total_rel != null ? colorPrecio(d.total_rel) : colorEstado(d.estado);
+const colorPunto = d => d.buscado && d.total_rel == null ? '#38bdf8'
+  : DATOS.modo === 'presupuesto' && d.total_rel != null ? colorPrecio(d.total_rel) : colorEstado(d.estado);
 function actualizarPuntos() {
   if (window.despertarGlobo) window.despertarGlobo(1600);   // los palos crecen o se encogen
   const vis = destinosVisibles();
@@ -595,7 +613,7 @@ function actualizarPuntos() {
   salen.forEach(d => encogiendo.add(d));
   // Los que salen se quedan un momento con altura 0 (se encogen) y después se quitan
   enPantalla = vis.concat(salen);
-  globo.pointsData(enPantalla).ringsData(vis.filter(conAnillo));
+  globo.pointsData(enPantalla).ringsData(vis.filter(d => conAnillo(d) || d.buscado));
   if (salen.length) {
     timerEncoger = setTimeout(() => {
       encogiendo.clear();
@@ -663,10 +681,10 @@ const globo = Globe({ rendererConfig: { antialias: true, alpha: true, logarithmi
   .pointsData([])
   .pointLat('lat').pointLng('lon')
   .pointColor(colorPunto)
-  .pointAltitude(d => encogiendo.has(d) ? 0 : d.extra ? 0.015 + Math.min(d.total_rel || 1, 2) * 0.03
+  .pointAltitude(d => encogiendo.has(d) ? 0 : d.buscado ? 0.16 : d.extra ? 0.015 + Math.min(d.total_rel || 1, 2) * 0.03
                       : 0.03 + (TURISMO ? 0.012 : 0.02 + Math.min(d.total_rel, 2) * 0.05))
   .pointsTransitionDuration(DURACION_PALOS)
-  .pointRadius(d => d.extra ? 0.15 : (TURISMO ? 0.2 : 0.3))
+  .pointRadius(d => d.buscado ? 0.32 : d.extra ? 0.15 : (TURISMO ? 0.2 : 0.3))
   .pointsMerge(false)
   .pointLabel(d => d.extra ? etiquetaExtra(d) : `<div style="background:rgba(10,14,24,.92);border:1px solid rgba(148,163,184,.25);padding:8px 10px;border-radius:8px;font:12px Inter,system-ui">
       <b>${d.ciudad}</b><br><span style="color:#94a3b8">${d.pais}</span><br>
@@ -678,7 +696,7 @@ const globo = Globe({ rendererConfig: { antialias: true, alpha: true, logarithmi
   // Anillos pulsantes en destinos dentro del presupuesto
   .ringsData([])
   .ringLat('lat').ringLng('lon')
-  .ringColor(d => t => hexA(colorEstado(d.estado), 1 - t))
+  .ringColor(d => t => d.buscado ? `rgba(56,189,248,${1 - t})` : hexA(colorEstado(d.estado), 1 - t))
   .ringMaxRadius(2.2).ringPropagationSpeed(1.4).ringRepeatPeriod(1800);
 actualizarPuntos();
 
@@ -825,18 +843,22 @@ function configurarPaises() {
 
 // Pueblos y ciudades extra del país elegido (costos estimados con el promedio del país)
 const nombreDelPais = iso => (porPais[iso] && porPais[iso][0].pais) || '';
+const paisDe = d => d.pais || nombreDelPais(d.iso3) || (paisesMundo && paisesMundo[d.iso3]) || '';
 function etiquetaExtra(d) {
   return `<div style="background:rgba(10,14,24,.92);border:1px solid rgba(148,163,184,.25);padding:8px 10px;border-radius:8px;font:12px Inter,system-ui">
-    <b>${d.ciudad}</b><br><span style="color:#94a3b8">${nombreDelPais(d.iso3)}${d.poblacion ? ' · ' + fmtNum(d.poblacion) + ' habitantes' : ''}</span><br>
-    <span style="color:${colorPunto(d)};font-weight:700">${d.total_fmt}</span> viaje total (estimado)<br>
-    <span style="color:#94a3b8">Costos con el promedio del país</span></div>`;
+    <b>${escaparHtml(d.ciudad)}</b><br><span style="color:#94a3b8">${escaparHtml(paisDe(d))}${d.poblacion ? ' · ' + fmtNum(d.poblacion) + ' habitantes' : ''}</span><br>
+    ${d.total_fmt ? `<span style="color:${colorPunto(d)};font-weight:700">${d.total_fmt}</span> viaje total (estimado)<br>
+    <span style="color:#94a3b8">Costos con el promedio ${d.base === 'región' ? 'de la región' : 'del país'}</span>` : '<span style="color:#94a3b8">Calculando el precio…</span>'}</div>`;
 }
-function mostrarExtra(d) {
-  contenido.innerHTML = `<h2>${d.ciudad}</h2>
-    <div class="sub">${nombreDelPais(d.iso3)}${d.poblacion ? ' · ' + fmtNum(d.poblacion) + ' habitantes' : ''}<br>${DATOS.resumen}</div>
-    <div style="font-size:26px;font-weight:700;color:${colorPunto(d)}">${d.total_fmt}</div>
-    <div class="nota">Viaje total estimado. Este lugar no está en la lista de destinos turísticos: sus costos se
-      calculan con el promedio de ${nombreDelPais(d.iso3) || 'su país'}. Para ver el detalle, búscalo en la pestaña «Destinos».</div>`;
+function mostrarExtra(d, volar) {
+  fichaDe = d.id;
+  const base = d.base === 'región' ? 'de su región' : 'de ' + (paisDe(d) || 'su país');
+  contenido.innerHTML = `<h2>${escaparHtml(d.ciudad)}</h2>
+    <div class="sub">${escaparHtml(paisDe(d))}${d.poblacion ? ' · ' + fmtNum(d.poblacion) + ' habitantes' : ''}<br>${DATOS.resumen}</div>
+    ${d.total_fmt ? `<div style="font-size:26px;font-weight:700;color:${colorPunto(d)}">${d.total_fmt}</div>
+    <div class="nota">Viaje total <b>estimado</b>. Este lugar no está en la lista de destinos turísticos: sus costos se
+      calculan con el promedio ${base}. Para ver el detalle, búscalo en la pestaña «Destinos».</div>`
+    : `<div class="nota">Calculando el precio del viaje…</div>`}`;
   globo.arcsData([]); globo.labelsData([]);
   ficha.classList.add('visible');
   document.body.classList.add('ficha-abierta');
@@ -1159,6 +1181,7 @@ function cerrarFicha() {
   ficha.classList.remove('visible'); globo.arcsData([]); globo.labelsData([]);
   document.body.classList.remove('ficha-abierta');
   modoFoco(false);   // vuelve a la vista normal
+  buscado = null; fichaDe = null;   // se quita el palito del lugar buscado
   seleccionarPais(null, null);   // al cerrar se ocultan los palos del país (salvo "Ver destinos")
   enviarAStreamlit({ tipo: 'cerrar' });
 }
@@ -1208,20 +1231,80 @@ function puntaje(k, q) {
   if (k.p.includes(q)) return 4;
   return -1;
 }
+// Todas las ciudades y pueblos del mundo (GeoNames, 1.000 habitantes o más). Python deja un
+// archivo por letra inicial en la carpeta "mundo"; aquí se baja solo el de la letra escrita.
+let paisesMundo = null, mundoListo = null;
+const letrasMundo = {};
+const yaEnGlobo = new Set(destinos.map(d => normalizar(d.ciudad.split(' (')[0]) + '|' + d.iso3));
+function prepararMundo() {
+  if (mundoListo) return mundoListo;
+  return (mundoListo = fetch('mundo/listo.json', { cache: 'no-cache' }).then(r => r.ok ? r.json() : null)
+    .then(info => info ? fetch('mundo/paises.json').then(r => r.json()).then(p => { paisesMundo = p; return true; }) : false)
+    .catch(() => false)
+    .then(ok => { if (!ok) setTimeout(() => { mundoListo = null; }, 20000); return ok; }));   // reintenta más tarde
+}
+function letraMundo(q) {
+  const l = /[a-z]/.test(q[0]) ? q[0] : '0';
+  if (letrasMundo[l]) return letrasMundo[l];
+  return (letrasMundo[l] = fetch('mundo/' + l + '.txt').then(r => r.ok ? r.text() : '').then(t => t ? t.split('\n').map(linea => {
+    const c = linea.split('\t');
+    return { id: 'gn' + c[0], ciudad: c[1], iso3: c[2], lat: +c[3], lon: +c[4], poblacion: +c[5], claves: c[6].split('|') };
+  }) : []).catch(() => { delete letrasMundo[l]; return []; }));
+}
+function buscarMundo(q) {
+  const lista = letrasMundo[/[a-z]/.test(q[0]) ? q[0] : '0'];
+  if (!lista || !lista.datos) return [];
+  const hallados = [];
+  for (const m of lista.datos) {
+    let s = -1;
+    for (const k of m.claves) {
+      if (k === q) { s = 0; break; }
+      if (k.startsWith(q)) s = s < 0 || s > 1 ? 1 : s;
+      else if (s < 0 && k.includes(' ' + q)) s = 2;
+    }
+    if (s >= 0 && !yaEnGlobo.has(normalizar(m.ciudad) + '|' + m.iso3)) hallados.push({ m, s });
+  }
+  return hallados.sort((a, b) => a.s - b.s || b.m.poblacion - a.m.poblacion).slice(0, 8).map(x => x.m);
+}
+function pedirMundo(q) {
+  prepararMundo().then(ok => {
+    if (!ok) return;
+    const l = /[a-z]/.test(q[0]) ? q[0] : '0';
+    letraMundo(q).then(datos => {
+      letrasMundo[l].datos = datos;
+      if (normalizar(buscarTxt.value.trim()) === q) mostrarSugerencias();
+    });
+  });
+}
 function mostrarSugerencias() {
   const q = normalizar(buscarTxt.value.trim());
   if (!q) { sugEl.innerHTML = ''; sugLista = []; inspEl.style.display = ''; reanudarCarrusel(); return; }
   inspEl.style.display = 'none'; pausarCarrusel();
-  sugLista = claves.map(k => ({ k, s: puntaje(k, q) })).filter(x => x.s >= 0)
+  const delGlobo = claves.map(k => ({ k, s: puntaje(k, q) })).filter(x => x.s >= 0)
     .sort((a, b) => a.s - b.s || (a.k.d.rank || 99) - (b.k.d.rank || 99) || a.k.d.total_usd - b.k.d.total_usd)
-    .slice(0, 8).map(x => x.k.d);
+    .map(x => x.k.d);
+  // Primero los destinos del globo que empiezan con lo escrito; después, lugares del mundo
+  const fuertes = delGlobo.filter(d => puntaje({ c: normalizar(d.ciudad), p: normalizar(d.pais) }, q) <= 1);
+  let mundo = [];
+  if (q.length >= 2) {
+    const l = /[a-z]/.test(q[0]) ? q[0] : '0';
+    if (letrasMundo[l] && letrasMundo[l].datos) mundo = buscarMundo(q);
+    else pedirMundo(q);
+  }
+  sugLista = fuertes.slice(0, 5).concat(mundo).concat(delGlobo.filter(d => !fuertes.includes(d))).slice(0, 8);
   sugActiva = sugLista.length ? 0 : -1;
   if (!sugLista.length) {
-    sugEl.innerHTML = `<div class="sinres">No hay destinos con «${escaparHtml(buscarTxt.value.trim())}» en el globo.
-      En la pestaña «Destinos» puedes buscar entre todas las ciudades y pueblos del mundo.</div>`;
+    sugEl.innerHTML = `<div class="sinres">${q.length < 2 ? 'Escribe al menos 2 letras.' :
+      mundoListo ? `Buscando «${escaparHtml(buscarTxt.value.trim())}» en todo el mundo…` :
+      `No hay destinos con «${escaparHtml(buscarTxt.value.trim())}».`}</div>`;
     return;
   }
-  sugEl.innerHTML = sugLista.map((d, i) => `<div class="sug${i === sugActiva ? ' activa' : ''}" role="option" data-i="${i}">
+  sugEl.innerHTML = sugLista.map((d, i) => d.claves
+    ? `<div class="sug${i === sugActiva ? ' activa' : ''}" role="option" data-i="${i}">
+      <span class="pt" style="background:#38bdf8;opacity:.55"></span>
+      <div class="txt"><div class="ciu">${resaltar(d.ciudad, q)}</div><div class="pai">${escaparHtml((paisesMundo && paisesMundo[d.iso3]) || d.iso3)}${d.poblacion ? ' · ' + fmtNum(d.poblacion) + ' hab.' : ''}</div></div>
+      <span class="pre" style="color:var(--suave);font-weight:500">ver precio</span></div>`
+    : `<div class="sug${i === sugActiva ? ' activa' : ''}" role="option" data-i="${i}">
       <span class="pt" style="background:${colorPunto(d)}"></span>
       <div class="txt"><div class="ciu">${resaltar(d.ciudad, q)}</div><div class="pai">${resaltar(d.pais, q)}</div></div>
       <span class="pre" style="color:${colorPunto(d)}">${d.total_fmt}</span></div>`).join('');
@@ -1230,6 +1313,16 @@ function elegirSugerencia(i) {
   const d = sugLista[i];
   if (!d) return;
   cerrarBuscador();
+  if (d.claves) {   // lugar del mundo: palito propio y precio calculado por Python
+    buscado = { id: d.id, ciudad: d.ciudad, iso3: d.iso3, lat: d.lat, lon: d.lon, poblacion: d.poblacion,
+                pais: (paisesMundo && paisesMundo[d.iso3]) || '', extra: true, buscado: true };
+    textoBuscado = '';
+    seleccionarPais(d.iso3);
+    mostrarExtra(buscado);
+    volarA(d.lat, d.lon, 1.0);
+    enviarAStreamlit({ tipo: 'buscar', id: d.id, iso3: d.iso3 });
+    return;
+  }
   seleccionarPais(d.iso3);
   mostrarDestino(d);
   volarA(d.lat, d.lon, 1.2);
@@ -1246,6 +1339,7 @@ buscarTxt.addEventListener('keydown', ev => {
   } else if (ev.key === 'Enter') { ev.preventDefault(); elegirSugerencia(Math.max(0, sugActiva)); }
 });
 window.abrirBuscador = () => {
+  prepararMundo();
   buscadorEl.classList.add('abierto');
   buscarTxt.value = ''; mostrarSugerencias();
   setTimeout(() => buscarTxt.focus(), 60);
@@ -1360,6 +1454,7 @@ carEl.addEventListener('mouseenter', pausarCarrusel);
 carEl.addEventListener('mouseleave', () => { if (!buscarTxt.value.trim()) reanudarCarrusel(); });
 
 function mostrarPais(nombre, lista) {
+  fichaDe = null; buscado = null;
   enviarAStreamlit({ tipo: 'pais', iso3: lista ? lista[0].iso3 : null, nombre });
   if (!lista) {
     contenido.innerHTML = `<h2>${nombre}</h2><div class="sub">Este territorio no tiene destinos en la base de datos (${destinos.length} destinos en ${nPaises} países; puede deberse a un filtro activo). Se pueden agregar en <code>datos/destinos.json</code>.</div>`;
@@ -1377,6 +1472,8 @@ function mostrarPais(nombre, lista) {
 }
 
 function mostrarDestino(d, avisar = true) {
+  fichaDe = null;
+  if (avisar && buscado) { buscado = null; actualizarPuntos(); }
   if (avisar) enviarAStreamlit({ tipo: 'destino', id: d.id, iso3: d.iso3 });
   if (paisSel !== d.iso3) seleccionarPais(d.iso3);
   const c = colorEstado(d.estado), f = d.fmt;
