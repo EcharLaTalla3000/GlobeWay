@@ -755,8 +755,32 @@ function alturaPais(f) {
 }
 const nombrePais = f => f.properties.NAME_ES || f.properties.NAME;
 let polsListos = false;
+// Los bordes con tramos largos y rectos (por ejemplo la frontera entre EE.UU. y Canadá, o las
+// del Sahara) se dibujaban como una línea recta "por dentro" de la esfera: el país se hundía
+// bajo el océano en esa franja y aparecían manchas. Se agregan puntos intermedios cada ~1°.
+function densificarAnillo(anillo, paso) {
+  const salida = [];
+  for (let i = 0; i < anillo.length; i++) {
+    const a = anillo[i], b = anillo[i + 1];
+    salida.push(a);
+    if (!b) continue;
+    const dLon = b[0] - a[0], dLat = b[1] - a[1];
+    if (Math.abs(dLon) > 180) continue;              // cruza la línea de cambio de fecha
+    const n = Math.ceil(Math.max(Math.abs(dLon), Math.abs(dLat)) / paso);
+    for (let k = 1; k < n; k++) salida.push([a[0] + dLon * k / n, a[1] + dLat * k / n]);
+  }
+  return salida;
+}
+function densificar(f) {
+  const g = f.geometry;
+  if (!g) return f;
+  const pol = p => p.map(anillo => densificarAnillo(anillo, 1));
+  const coords = g.type === 'Polygon' ? pol(g.coordinates)
+               : g.type === 'MultiPolygon' ? g.coordinates.map(pol) : g.coordinates;
+  return { ...f, geometry: { ...g, coordinates: coords } };
+}
 function cargarPaises(geo) {
-  const paises = separarTerritorios(geo.features.filter(f => f.properties.ISO_A2 !== 'AQ' && f.properties.ADM0_A3 !== 'ATA'));
+  const paises = separarTerritorios(geo.features.filter(f => f.properties.ISO_A2 !== 'AQ' && f.properties.ADM0_A3 !== 'ATA')).map(densificar);
   paisesGeo = paises;
   if (paisSel) seleccionado = paises.find(f => codigoPais(f) === paisSel) || null;
   globo.polygonsData(paises);
@@ -858,7 +882,8 @@ function colorCap(f) {
 function colorBorde(f) {
   const e = estadoPais(codigoPais(f));
   if (f === seleccionado && e) return colorEstado(e);
-  return false;   // sin líneas entre países: se ven los continentes enteros
+  // Borde muy suave entre países: se distinguen sin que el mapa se vea "recortado"
+  return temaClaro ? 'rgba(255,255,255,0.38)' : 'rgba(4,8,18,0.32)';
 }
 function colorCostado(f) {
   const e = estadoPais(codigoPais(f));
