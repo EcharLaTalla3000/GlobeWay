@@ -784,10 +784,13 @@ _JS_TEMA = """
     const b = d.querySelector('.st-key-gw_tema_' + (claro ? 'claro' : 'oscuro') + ' button');
     if (b) b.click();
   }
-  async function cambiar(boton) {
-    if (w.__gwCambiando) return;
-    w.__gwCambiando = true;
-    const claro = !raiz.classList.contains('gw-claro');
+  /* El tema que la persona eligió en esta página manda: si llega tarde una actualización
+     de Python con el tema anterior (por ejemplo, tras apretar el botón varias veces
+     seguidas), no lo puede volver a cambiar. */
+  const temaActual = () => (typeof w.__gwTemaActual === 'boolean') ? w.__gwTemaActual : raiz.classList.contains('gw-claro');
+  const enCelular = () => w.innerWidth < 700;
+  let corriendo = false, pendiente = false, timerPython = null, fallo = false;
+  async function transicion(boton, claro) {
     let ok = true;
     const aplicar = async () => {
       raiz.classList.toggle('gw-claro', claro);
@@ -797,7 +800,9 @@ _JS_TEMA = """
     };
     const suave = !(w.matchMedia && w.matchMedia('(prefers-reduced-motion: reduce)').matches);
     try {
-      if (suave && d.startViewTransition) {
+      /* En el celular no se usa el círculo que se expande: con el globo a pantalla completa
+         la foto de la pantalla que toma el navegador se trababa y dejaba colores mezclados. */
+      if (suave && boton && !enCelular() && d.startViewTransition) {
         const r = boton.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
         const radio = Math.hypot(Math.max(x, w.innerWidth - x), Math.max(y, w.innerHeight - y));
         const t = d.startViewTransition(aplicar);
@@ -805,18 +810,41 @@ _JS_TEMA = """
           { clipPath: ['circle(0px at ' + x + 'px ' + y + 'px)', 'circle(' + radio + 'px at ' + x + 'px ' + y + 'px)'] },
           { duration: 650, easing: 'cubic-bezier(.4,0,.2,1)', pseudoElement: '::view-transition-new(root)' }
         )).catch(() => {});
-        await t.finished.catch(() => {});
+        /* Nunca se queda esperando para siempre */
+        await Promise.race([t.finished.catch(() => {}), esperar(2500)]);
       } else {
         raiz.classList.add('gw-transicion');
         await aplicar();
-        await esperar(650);
+        await esperar(suave ? 380 : 0);
         raiz.classList.remove('gw-transicion');
       }
     } catch (e) { ok = false; }
-    w.__gwCambiando = false;
-    if (!ok) { recargar(claro); return; }
+    await cerrarMenu();
     temaGlobo(claro, true);   /* durante la animación el globo no alcanza a redibujarse */
-    avisarPython(claro);
+    return ok;
+  }
+  async function cambiar(boton) {
+    w.__gwTemaActual = !temaActual();
+    if (corriendo) { pendiente = true; return; }   /* se aplica al terminar el cambio en curso */
+    corriendo = true;
+    try {
+      let primero = true;
+      do {
+        pendiente = false;
+        const claro = w.__gwTemaActual;
+        if (claro !== raiz.classList.contains('gw-claro') || primero) {
+          if (!(await transicion(primero ? boton : null, claro))) fallo = true;
+        }
+        primero = false;
+      } while (pendiente || w.__gwTemaActual !== raiz.classList.contains('gw-claro'));
+    } finally { corriendo = false; }
+    /* Python se entera una sola vez, cuando la persona deja de apretar */
+    clearTimeout(timerPython);
+    timerPython = setTimeout(() => {
+      if (corriendo) return;
+      if (fallo) { recargar(w.__gwTemaActual); return; }
+      avisarPython(w.__gwTemaActual);
+    }, 700);
   }
   d.addEventListener('click', ev => {
     const b = ev.target && ev.target.closest && ev.target.closest('#gw-tema');
@@ -852,7 +880,10 @@ _JS_TEMA = """
 components.html(f"""<script>
 try {{
   const w = window.parent, d = w.document;
-  d.documentElement.classList.toggle('gw-claro', {str(MODO_CLARO).lower()});
+  /* Si la persona ya eligió un tema en esta página, ese manda (una actualización atrasada
+     de Python no lo puede revertir) */
+  const claro = (typeof w.__gwTemaActual === 'boolean') ? w.__gwTemaActual : {str(MODO_CLARO).lower()};
+  d.documentElement.classList.toggle('gw-claro', claro);
   if (!w.__gwTemaListo || !w.__gwGaleriaLista) {{
     const sc = d.createElement('script');
     sc.textContent = {json.dumps(_JS_TEMA)};
