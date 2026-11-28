@@ -551,7 +551,7 @@ if popularidad.actualizando:
     _esperar_ranking()
 
 # La lista mundial de ciudades (buscador) se descarga en segundo plano, sin frenar la app
-lugares.precargar()
+lugares.precargar(destinos=DESTINOS)
 
 filas = []
 for d in DESTINOS:
@@ -792,37 +792,42 @@ _JS_TEMA = """
   let corriendo = false, pendiente = false, timerPython = null, fallo = false;
   async function transicion(boton, claro) {
     let ok = true;
-    const aplicar = async () => {
+    /* Dentro de la animación solo se cambian los colores propios (página y globo). El menú de
+       Streamlit se usa DESPUÉS: mientras corre la animación el navegador congela la pantalla y,
+       en el celular, el menú no alcanzaba a aparecer y todo quedaba trabado. */
+    const colores = async () => {
       raiz.classList.toggle('gw-claro', claro);
       temaGlobo(claro);
-      ok = await temaStreamlit(claro ? 'Light' : 'Dark');
-      await esperar(180);   /* Streamlit vuelve a pintar sus colores */
+      await esperar(90);
     };
     const suave = !(w.matchMedia && w.matchMedia('(prefers-reduced-motion: reduce)').matches);
     try {
-      /* Círculo que se expande desde el ícono (también en el celular). Si el botón está dentro
-         del globo (otro marco), se suma la posición del marco para que el círculo salga del ícono. */
       if (suave && boton && d.startViewTransition) {
         const r = boton.getBoundingClientRect();
         let ox = 0, oy = 0;
         try { const fe = boton.ownerDocument.defaultView.frameElement; if (fe) { const rf = fe.getBoundingClientRect(); ox = rf.left; oy = rf.top; } } catch (e) {}
         const x = ox + r.left + r.width / 2, y = oy + r.top + r.height / 2;
         const radio = Math.hypot(Math.max(x, w.innerWidth - x), Math.max(y, w.innerHeight - y));
-        const t = d.startViewTransition(aplicar);
+        const t = d.startViewTransition(colores);
+        w.__gwVT = t; t.finished.finally(() => { if (w.__gwVT === t) w.__gwVT = null; });
         t.ready.then(() => raiz.animate(
           { clipPath: ['circle(0px at ' + x + 'px ' + y + 'px)', 'circle(' + radio + 'px at ' + x + 'px ' + y + 'px)'] },
           { duration: 650, easing: 'cubic-bezier(.4,0,.2,1)', pseudoElement: '::view-transition-new(root)' }
         )).catch(() => {});
-        /* Nunca se queda esperando para siempre */
-        await Promise.race([t.finished.catch(() => {}), esperar(enCelular() ? 1600 : 2500)]);
+        /* Si la animación no termina a tiempo se corta: mientras dura, la página no recibe toques */
+        const fin = await Promise.race([t.finished.then(() => true, () => true), esperar(1400).then(() => false)]);
+        if (!fin) { try { t.skipTransition(); } catch (e) {} await esperar(50); }
       } else {
         raiz.classList.add('gw-transicion');
-        await aplicar();
-        await esperar(suave ? 380 : 0);
-        raiz.classList.remove('gw-transicion');
+        await colores();
       }
-    } catch (e) { ok = false; }
+      raiz.classList.add('gw-transicion');   /* lo que pinta Streamlit cambia con un fundido */
+      ok = await temaStreamlit(claro ? 'Light' : 'Dark');
+      await esperar(suave ? 380 : 0);
+      raiz.classList.remove('gw-transicion');
+    } catch (e) { ok = false; raiz.classList.remove('gw-transicion'); }
     await cerrarMenu();
+    raiz.classList.remove('gw-menu-oculto');
     temaGlobo(claro, true);   /* durante la animación el globo no alcanza a redibujarse */
     return ok;
   }
@@ -853,6 +858,8 @@ _JS_TEMA = """
     const b = ev.target && ev.target.closest && ev.target.closest('#gw-tema');
     if (b) { ev.preventDefault(); cambiar(b); }
   });
+  /* Seguro extra: si la persona toca la pantalla mientras sigue la animación, se termina al tiro */
+  d.addEventListener('pointerdown', () => { if (w.__gwVT) { try { w.__gwVT.skipTransition(); } catch (e) {} } }, true);
   w.gwCambiarTema = b => cambiar(b);   /* lo usa el sol / la luna del globo en el celular */
 })();
 (function () {
@@ -1051,10 +1058,48 @@ def _puntos_extra(iso: str | None) -> dict | None:
     return extra
 
 
+def _lugar_buscado() -> dict | None:
+    """Lugar del mundo elegido en el buscador del globo (uno que no está entre los destinos
+    del globo): se le calcula el viaje con los costos del país y se marca con un palito."""
+    v = st.session_state.get("globo")
+    if isinstance(v, dict) and v.get("t") != st.session_state.get("_ultimo_clic"):
+        tipo = v.get("tipo")
+        if tipo == "buscar" and v.get("id"):
+            st.session_state["_buscado_id"] = v["id"]
+        elif tipo in ("cerrar", "pais", "destino"):
+            st.session_state.pop("_buscado_id", None)
+    gid = st.session_state.get("_buscado_id")
+    if not gid or generales or turisticos:
+        return None
+    firma = f"{gid}|{origen}|{dias}|{viajeros}|{tipo_aloj}|{round(presupuesto_usd)}"
+    guardado = st.session_state.get("_buscado")
+    if guardado and guardado.get("firma") == firma:
+        return guardado
+    fila = lugares.fila_por_id(gid)
+    if fila is None:
+        return None
+    d = lugares.como_destino(fila, DESTINOS)
+    c = calcular(d, origen, dias, viajeros, tipo_aloj, precios_tp)
+    punto = {"id": d["id"], "ciudad": d["ciudad"], "pais": d["pais"], "iso3": d["iso3"],
+             "lat": d["lat"], "lon": d["lon"], "poblacion": d.get("poblacion"),
+             "total_usd": c.total, "total_fmt": fmt(c.total),
+             "total_rel": round(c.total / presupuesto_usd, 3) if presupuesto_usd else 1,
+             "estado": estado_presupuesto(c.total, presupuesto_usd),
+             "base": d.get("base_costos", "país"), "firma": firma}
+    st.session_state["_buscado"] = punto
+    return punto
+
+
 try:
     extra_globo = _puntos_extra(_pais_elegido_en_globo())
 except Exception:   # los palitos extra son un adorno: si algo falla, el globo sigue igual
     extra_globo = None
+try:
+    _b = _lugar_buscado()
+    if _b:
+        extra_globo = {**(extra_globo or {"iso3": _b["iso3"], "puntos": []}), "buscado": _b}
+except Exception:
+    pass
 
 clic = mostrar_globo(datos_globo, alto=640, enfoque=enfoque, rendimiento=rendimiento,
                     claro=MODO_CLARO, extra=extra_globo)
@@ -1080,6 +1125,8 @@ if clic and clic.get("t") != st.session_state.get("_ultimo_clic"):
         st.session_state["dest_aloj"] = clic["id"]
         st.session_state["hoteles_auto"] = clic["id"]   # busca los hoteles sin apretar otro botón
         ir_a_pestana = "Alojamientos"
+    elif clic.get("tipo") == "buscar" and clic.get("iso3"):
+        st.session_state["pais_globo"] = clic["iso3"]
     elif clic.get("tipo") == "pais" and clic.get("iso3"):
         st.session_state["pais_globo"] = clic["iso3"]
         ir_a_pestana = "Destinos"
