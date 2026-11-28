@@ -446,12 +446,18 @@ function altoGlobo(alto) {
 }
 let altoPedido = 640;
 window.addEventListener('resize', () => avisarStreamlit('streamlit:setFrameHeight', { height: altoGlobo(altoPedido) }));
+// El tema que la persona eligió en la página manda sobre el que manda Python
+// (una actualización atrasada no puede devolver el globo al tema anterior)
+function temaElegido(claroPython) {
+  try { const v = window.parent.__gwTemaActual; if (typeof v === 'boolean') return v; } catch (e) {}
+  return claroPython;
+}
 function arrancar(args) {
   textoDatos = JSON.stringify(args.datos);
   altoPedido = args.alto || 640;
   avisarStreamlit('streamlit:setFrameHeight', { height: altoGlobo(altoPedido) });
   iniciar(args.datos);
-  if (window.aplicarTema) window.aplicarTema(args.claro);
+  if (window.aplicarTema) window.aplicarTema(temaElegido(args.claro));
   if (window.aplicarRendimiento) window.aplicarRendimiento(args.rendimiento);
   if (window.aplicarExtra) window.aplicarExtra(args.extra);
   revisarEnfoque(args);
@@ -468,7 +474,7 @@ window.addEventListener('message', ev => {
   if (!m || m.type !== 'streamlit:render' || !m.args || !m.args.datos) return;
   if (textoDatos === null) { arrancar(m.args); return; }
   clearTimeout(window.__gwRecarga);
-  if (window.aplicarTema) window.aplicarTema(m.args.claro);
+  if (window.aplicarTema) window.aplicarTema(temaElegido(m.args.claro));
   if (window.aplicarRendimiento) window.aplicarRendimiento(m.args.rendimiento);
   if (JSON.stringify(m.args.datos) === textoDatos) {
     if (window.aplicarExtra) window.aplicarExtra(m.args.extra);   // palitos extra del país (sin recargar)
@@ -638,9 +644,18 @@ function seleccionarPais(iso, feature) {
 
 // logarithmicDepthBuffer: en celulares la "profundidad" tiene menos precisión y la superficie
 // del globo se mezclaba con los países (manchas negras). Así cada capa queda bien separada.
+// El planeta de fondo es un océano de un solo color (sin la foto de la Tierra ni su relieve):
+// así no se asoman continentes "de la foto" corridos respecto del mapa de colores.
+const OCEANO_OSCURO = '#0a1730', OCEANO_CLARO = '#24527f';
+const texturasOceano = {};
+function texturaColor(color) {
+  if (texturasOceano[color]) return texturasOceano[color];
+  const c = document.createElement('canvas'); c.width = 4; c.height = 2;
+  const x = c.getContext('2d'); x.fillStyle = color; x.fillRect(0, 0, 4, 2);
+  return (texturasOceano[color] = c.toDataURL('image/png'));
+}
 const globo = Globe({ rendererConfig: { antialias: true, alpha: true, logarithmicDepthBuffer: true } })(contenedor)
-  .globeImageUrl('https://unpkg.com/three-globe/example/img/earth-night.jpg')
-  .bumpImageUrl('https://unpkg.com/three-globe/example/img/earth-topology.png')
+  .globeImageUrl(texturaColor(OCEANO_OSCURO))
   .backgroundImageUrl('https://unpkg.com/three-globe/example/img/night-sky.png')
   .atmosphereColor('#38bdf8')
   .atmosphereAltitude(0.18)
@@ -669,14 +684,7 @@ actualizarPuntos();
 
 // ---------- Modo claro / oscuro ----------
 // En modo claro el océano es celeste (una textura de un solo color) y no hay cielo de estrellas.
-const TEXTURA_NOCHE = 'https://unpkg.com/three-globe/example/img/earth-night.jpg';
 const CIELO_NOCHE = 'https://unpkg.com/three-globe/example/img/night-sky.png';
-function texturaColor(color) {
-  const c = document.createElement('canvas'); c.width = 4; c.height = 2;
-  const x = c.getContext('2d'); x.fillStyle = color; x.fillRect(0, 0, 4, 2);
-  return c.toDataURL('image/png');
-}
-const OCEANO_CLARO = '#24527f';   // azul profundo y sobrio: los colores de los países resaltan
 let temaClaro = false;
 window.aplicarTema = (claro, forzar) => {
   claro = !!claro;
@@ -686,7 +694,7 @@ window.aplicarTema = (claro, forzar) => {
   const d = docPadre(), marco = d && d.querySelector('iframe[src*="globo_globeway"]');
   if (marco) marco.style.background = claro ? '#e7eef6' : '#05070d';
   globo
-    .globeImageUrl(claro ? texturaColor(OCEANO_CLARO) : TEXTURA_NOCHE)
+    .globeImageUrl(texturaColor(claro ? OCEANO_CLARO : OCEANO_OSCURO))
     .backgroundImageUrl(claro ? null : CIELO_NOCHE)
     .backgroundColor('rgba(0,0,0,0)')
     .atmosphereColor(claro ? '#93c5fd' : '#38bdf8')
@@ -742,8 +750,8 @@ const MAPA_LIVIANO = 'https://raw.githubusercontent.com/vasturiano/globe.gl/mast
 const MAPA_DETALLADO = 'https://cdn.jsdelivr.net/gh/nvkelso/natural-earth-vector@v5.1.2/geojson/ne_50m_admin_0_countries.geojson';
 // Los países quedan casi pegados al globo (antes se veían "flotando" al acercarse)
 function alturaPais(f) {
-  if (f === seleccionado) return esMovil() ? 0.02 : 0.012;
-  return esMovil() ? 0.011 : 0.0035;
+  if (f === seleccionado) return esMovil() ? 0.02 : 0.014;
+  return esMovil() ? 0.011 : 0.007;
 }
 const nombrePais = f => f.properties.NAME_ES || f.properties.NAME;
 let polsListos = false;
@@ -841,21 +849,23 @@ function separarTerritorios(features) {
 
 function colorCap(f) {
   const e = estadoPais(codigoPais(f));
-  if (!e) return temaClaro ? 'rgba(226,232,240,0.95)' : 'rgba(30,41,59,0.88)';
+  if (!e) return temaClaro ? 'rgba(203,213,225,1)' : 'rgba(30,41,59,1)';
   // País seleccionado: terreno azul noche, para que los palos de colores resalten encima.
   // Su color de estado se mantiene en el borde y en los costados.
   if (f === seleccionado) return 'rgba(11,30,63,0.94)';
-  return hexA(colorEstado(e), TURISMO ? (temaClaro ? 0.7 : 0.62) : 0.93);   // casi opaco: no se transparenta
+  return hexA(colorEstado(e), TURISMO ? 0.9 : 1);   // opaco: no se transparenta el océano
 }
 function colorBorde(f) {
   const e = estadoPais(codigoPais(f));
   if (f === seleccionado && e) return colorEstado(e);
-  return temaClaro ? 'rgba(255,255,255,0.6)' : 'rgba(8,12,22,0.55)';   // borde fino entre países
+  return false;   // sin líneas entre países: se ven los continentes enteros
 }
 function colorCostado(f) {
   const e = estadoPais(codigoPais(f));
   if (f === seleccionado && e) return hexA(colorEstado(e), 0.75);
-  return temaClaro ? 'rgba(15,23,42,0.12)' : 'rgba(2,6,23,0.5)';
+  // Costado del mismo color que la tierra, un poco más oscuro: la costa se ve pareja
+  const m = colorCap(f).match(/rgba\((\d+),(\d+),(\d+)/);
+  return m ? `rgb(${Math.round(m[1] * 0.7)},${Math.round(m[2] * 0.7)},${Math.round(m[3] * 0.7)})` : 'rgb(20,28,40)';
 }
 
 // ---------- "Calor vivo" (efecto de cámara térmica) ----------
@@ -939,7 +949,6 @@ function preparaShader(shader) {
        float gtMax = max(gtBase.r, max(gtBase.g, gtBase.b));
        gtF = min(gtF, 1.0 / max(gtMax, 0.001));
        gl_FragColor.rgb = gtBase * gtF;
-       gl_FragColor.a = min(1.0, gl_FragColor.a * mix(0.90, 1.12, gtC));
        #include <dithering_fragment>`);
 }
 function materialCalor(f) {
@@ -963,7 +972,7 @@ function crearMaterialCalor(f) {
   mat.shininess = 0;
   mat.side = 2;                               // THREE.DoubleSide
   mat.opacity = Math.min(1, +m[4] + 0.08);
-  mat.transparent = true;
+  mat.transparent = mat.opacity < 1;          // opaco: el océano nunca se asoma por "manchas" 
   mat.precision = 'highp';
   mat.onBeforeCompile = preparaShader;
   mat.customProgramCacheKey = () => 'gt-calor-vivo';
@@ -1022,7 +1031,6 @@ window.vistaActual = () => globo.pointOfView();
 // Modo rendimiento (interruptor "Modo rendimiento" del panel lateral)
 // ==========================================================================
 const motor = { fps: false, pausa: false, despiertoHasta: 0, timer: null, visible: true, dormido: false, pendiente: false };
-const relieveUrl = 'https://unpkg.com/three-globe/example/img/earth-topology.png';
 const pixelesNormal = esMovil() ? Math.min(window.devicePixelRatio || 1, 1.5) : (window.devicePixelRatio || 1);
 let rendActual = '', calorAntesRend = null;
 // Decide si el globo se dibuja: siempre, solo cuando se mueve, o a 30 cuadros por segundo
@@ -1073,7 +1081,7 @@ window.aplicarRendimiento = r => {
   // Vidrio
   document.body.classList.toggle('sin-vidrio', !!r.vidrio);
   // Atmósfera y relieve
-  try { globo.showAtmosphere(!r.efectos); globo.bumpImageUrl(r.efectos ? null : relieveUrl); } catch (e) {}
+  try { globo.showAtmosphere(!r.efectos);  } catch (e) {}
   // Dibujo a demanda y 30 cuadros por segundo
   motor.pausa = !!r.pausa; motor.fps = !!r.fps;
   if (motor.pausa) ctl.autoRotate = false;   // girar solo impediría que el globo descanse
