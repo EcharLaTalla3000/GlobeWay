@@ -1,0 +1,90 @@
+{
+ "actualizado": "2027-01-01T17:22+00:00",
+ "origenes": {
+  "ANF": {
+   "ciudades_hoy": 2,
+   "ciudades_guardadas": 4,
+   "ofertas": 8,
+   "errores": []
+  },
+  "BOG": {
+   "ciudades_hoy": 102,
+   "ciudades_guardadas": 220,
+   "ofertas": 1323,
+   "errores": []
+  },
+  "BUE": {
+   "ciudades_hoy": 220,
+   "ciudades_guardadas": 333,
+   "ofertas": 3333,
+   "errores": []
+  },
+  "CCP": {
+   "ciudades_hoy": 5,
+   "ciudades_guardadas": 7,
+   "ofertas": 10,
+   "errores": []
+  },
+  "LIM": {
+   "ciudades_hoy": 87,
+   "ciudades_guardadas": 174,
+   "ofertas": 1114,
+   "errores": []
+  },
+  "LON": {
+   "ciudades_hoy": 525,
+   "ciudades_guardadas": 731,
+   "ofertas": 7643,
+   "errores": []
+  },
+  "MAD": {
+   "ciudades_hoy": 380,
+   "ciudades_guardadas": 541,
+   "ofertas": 5375,
+   "errores": []
+  },
+  "MEX": {
+   "ciudades_hoy": 146,
+   "ciudades_guardadas": 280,
+   "ofertas": 2012,
+   "errores": []
+  },
+  "MIA": {
+   "ciudades_hoy": 203,
+   "ciudades_guardadas": 369,
+   "ofertas": 2865,
+   "errores": []
+  },
+  "NYC": {
+   "ciudades_hoy": 436,
+   "ciudades_guardadas": 614,
+   "ofertas": 6297,
+   "errores": []
+  },
+  "PMC": {
+   "ciudades_hoy": 0,
+   "ciudades_guardadas": 6,
+   "ofertas": 38,
+   "errores": []
+  },
+  "PUQ": {
+   "ciudades_hoy": 6,
+   "ciudades_guardadas": 16,
+   "ofertas": 69,
+   "errores": []
+  },
+  "SAO": {
+   "ciudades_hoy": 279,
+   "ciudades_guardadas": 429,
+   "ofertas": 4347,
+   "errores": []
+  },
+  "SCL": {
+   "ciudades_hoy": 105,
+   "ciudades_guardadas": 183,
+   "ofertas": 1341,
+   "errores": []
+  }
+ },
+ "consultas": 350
+}
